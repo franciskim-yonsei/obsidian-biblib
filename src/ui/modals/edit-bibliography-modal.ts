@@ -1,14 +1,10 @@
-import { App, Notice, Setting, TFile, ToggleComponent, stringifyYaml } from 'obsidian';
+import { App, Notice, Setting, TFile, getFrontMatterInfo, parseYaml, stringifyYaml } from 'obsidian';
 import { BibliographyModal } from './bibliography-modal';
 import { BibliographyPluginSettings } from '../../types/settings';
-import { Citation, Contributor, AttachmentData, AttachmentType } from '../../types/citation';
+import { Citation, AttachmentType } from '../../types/citation';
 import { CitekeyGenerator } from '../../utils/citekey-generator';
 import { TemplateEngine } from '../../utils/template-engine';
-import {
-    CSL_NAME_FIELDS,
-    CSL_NUMBER_FIELDS,
-    CSL_DATE_FIELDS
-} from '../../utils/csl-variables';
+import { CSL_NAME_FIELDS } from '../../utils/csl-variables';
 import { DateParser } from '../../utils/date-parser';
 import { NameParser } from '../../utils/name-parser';
 import { organizeFrontmatter } from '../../utils/frontmatter-organization';
@@ -25,10 +21,7 @@ export class EditBibliographyModal extends BibliographyModal {
     // Regeneration options
     private regenerateCitekeyOnSave: boolean;
     private regenerateBodyOnSave: boolean;
-    
-    // Toggle controls
-    private regenerateCitekeyToggle: ToggleComponent;
-    private regenerateBodyToggle: ToggleComponent;
+
 
     constructor(
         app: App,
@@ -93,7 +86,7 @@ export class EditBibliographyModal extends BibliographyModal {
         optionsContainer.createEl('h4', { text: 'Update options' });
         
         // Create a description for the section
-        const optionsDesc = optionsContainer.createEl('p', {
+        optionsContainer.createEl('p', {
             cls: 'setting-item-description',
             text: 'Choose which parts of the note should be updated when saving changes:'
         });
@@ -103,7 +96,6 @@ export class EditBibliographyModal extends BibliographyModal {
             .setName('Regenerate citekey')
             .setDesc('Generate a new citekey based on current data (may rename the file)')
             .addToggle(toggle => {
-                this.regenerateCitekeyToggle = toggle;
                 toggle.setValue(this.regenerateCitekeyOnSave)
                     .onChange(value => {
                         this.regenerateCitekeyOnSave = value;
@@ -111,11 +103,10 @@ export class EditBibliographyModal extends BibliographyModal {
             });
 
         // Note body regeneration toggle with warning
-        const bodyRegenerationSetting = new Setting(optionsContainer)
+        new Setting(optionsContainer)
             .setName('Regenerate note body')
             .setDesc('Replace the entire note body with the header template')
             .addToggle(toggle => {
-                this.regenerateBodyToggle = toggle;
                 toggle.setValue(this.regenerateBodyOnSave)
                     .onChange(value => {
                         this.regenerateBodyOnSave = value;
@@ -151,30 +142,6 @@ export class EditBibliographyModal extends BibliographyModal {
      * Populate form from CSL frontmatter
      */
     private populateFormFromCSLFrontmatter(frontmatter: any): void {
-        const cslData: any = {};
-        const contributors: { [role: string]: any[] } = {};
-        
-        // Process each frontmatter field
-        for (const [key, value] of Object.entries(frontmatter)) {
-            // Skip non-CSL fields and internal Obsidian fields
-            if (key.startsWith('cssclass') || key === 'tags' || key === 'aliases') {
-                continue;
-            }
-            
-            // Check if it's a name field (author, editor, etc.)
-            if (CSL_NAME_FIELDS.includes(key) && Array.isArray(value)) {
-                contributors[key] = value;
-            } else {
-                // Only primary form-backed fields are used when the modal is populated.
-                cslData[key] = value;
-            }
-        }
-        
-        // Convert contributors to the format expected by populateFormFromCitoid
-        for (const [role, names] of Object.entries(contributors)) {
-            cslData[role] = names;
-        }
-        
         // Populate attachments
         const attachments = frontmatter.attachment || frontmatter.pdflink;
         this.attachmentData = (Array.isArray(attachments) ? attachments : [attachments])
@@ -195,7 +162,7 @@ export class EditBibliographyModal extends BibliographyModal {
         }
         
         // Use the parent class method to populate the form
-        this.populateFormFromCitoid(cslData, true);
+        this.populateFormFromCitoid({ ...frontmatter, id: frontmatter.id || frontmatter.citekey }, true);
         
         // Update attachment display
         if (this.attachmentsDisplayEl) {
@@ -214,195 +181,85 @@ export class EditBibliographyModal extends BibliographyModal {
      */
     protected async handleSubmit(citation: Citation): Promise<void> {
         try {
-            // Get updated modal data
-            const updatedModalData = {
-                citation,
-                contributors: this.contributors,
-                additionalFields: [],
-                attachmentData: this.attachmentData,
-                relatedNotePaths: this.relatedNotePaths
-            };
-
-            // Read current file content
-            const originalFileContent = await this.app.vault.read(this.fileToEdit);
-            
-            // Get existing frontmatter
-            const existingFrontmatter = this.parsedFrontmatter || {};
-            
-            // Get current citekey
-            const currentCitekey = existingFrontmatter.id || existingFrontmatter.citekey;
-            let newCitekey: string;
-
-            // Generate new citekey if requested, otherwise use the form value
+            const currentCitekey = this.parsedFrontmatter.id || this.parsedFrontmatter.citekey;
             if (this.regenerateCitekeyOnSave) {
-                newCitekey = CitekeyGenerator.generate(updatedModalData.citation, this.settings.citekeyOptions);
-                updatedModalData.citation.id = newCitekey;
-            } else {
-                // Use the citekey from the form (may have been manually edited)
-                newCitekey = updatedModalData.citation.id || currentCitekey;
+                citation.id = CitekeyGenerator.generate(citation, this.settings.citekeyOptions);
             }
-            
-            // Start with existing frontmatter to preserve non-CSL fields
-            const finalFrontmatterOutput: any = { ...existingFrontmatter };
-            
-            // Merge CSL data from modal
-            for (const [key, value] of Object.entries(updatedModalData.citation)) {
-                if (key === 'issued') {
-                    continue;
-                }
-                if (value !== undefined && value !== '') {
-                    finalFrontmatterOutput[key] = value;
-                }
-            }
+            const { paths, aliases } = await this.attachmentManager.prepareAttachments(this.attachmentData, citation.id, true);
+            const related = this.relatedNotePaths.map(path => path.startsWith('[[') ? path : `[[${path}]]`);
+            const shouldRename = citation.id !== currentCitekey && this.settings.editRenameFileOnCitekeyChange;
+            let renameTo: string | undefined;
 
-            const issuedString = DateParser.toStorageString(
-                updatedModalData.citation.issued ?? DateParser.fromFields(
-                    updatedModalData.citation.year?.toString() ?? '',
-                    updatedModalData.citation.month?.toString(),
-                    updatedModalData.citation.day?.toString()
-                )
-            );
+            // Use the current file, not the frontmatter snapshot from when the form opened.
+            // Write only the YAML block unless the user explicitly asked to regenerate the body.
+            await this.app.vault.process(this.fileToEdit, content => {
+                const info = getFrontMatterInfo(content);
+                if (!info.exists) throw new Error('The note no longer has a frontmatter block.');
+                const frontmatter = this.applyFormValues(parseYaml(info.frontmatter) || {}, citation);
+                if (paths.length) frontmatter.attachment = paths.map((path, index) => formatAttachmentLink(path, aliases[index]));
+                else delete frontmatter.attachment;
+                delete frontmatter.pdflink;
+                if (related.length) frontmatter.related = related;
+                else delete frontmatter.related;
+                delete frontmatter.links;
 
-            if (issuedString) {
-                finalFrontmatterOutput.issued = issuedString;
-            } else {
-                delete finalFrontmatterOutput.issued;
-            }
-            
-            // Merge contributors
-            const contributorsByRole: { [role: string]: any[] } = {};
-            updatedModalData.contributors.forEach(contributor => {
-                if (!contributorsByRole[contributor.role]) {
-                    contributorsByRole[contributor.role] = [];
-                }
-                
-                const nameData: any = {};
-                if (contributor.family) nameData.family = contributor.family;
-                if (contributor.given) nameData.given = contributor.given;
-                if (contributor.literal) nameData.literal = contributor.literal;
-                
-                if (Object.keys(nameData).length > 0) {
-                    contributorsByRole[contributor.role].push(nameData);
-                }
-            });
-            
-            // Update frontmatter with contributors
-            for (const [role, names] of Object.entries(contributorsByRole)) {
-                if (role === 'author') {
-                    finalFrontmatterOutput.author = names;
-                } else {
-                    const storedNames = NameParser.toStorageStrings(names);
-                    if (storedNames.length > 0) {
-                        finalFrontmatterOutput[role] = storedNames;
-                    } else {
-                        delete finalFrontmatterOutput[role];
+                const ordered = organizeFrontmatter(frontmatter, this.settings.frontmatterFieldOrder);
+                const variables = new TemplateVariableBuilderService().buildVariables(
+                    ordered as unknown as Citation, this.contributors, paths, related, aliases
+                );
+                if (shouldRename) {
+                    const name = TemplateEngine.render(this.settings.filenameTemplate, variables).replace(/[\\/:*?"<>|]/g, '-').trim();
+                    if (!name || name === '.' || name === '..') throw new Error('The filename template produced an invalid name.');
+                    const folder = this.fileToEdit.parent?.path;
+                    const path = folder && folder !== '/' ? `${folder}/${name}.md` : `${name}.md`;
+                    if (path !== this.fileToEdit.path) {
+                        if (this.app.vault.getAbstractFileByPath(path)) throw new Error(`A file already exists at ${path}.`);
+                        renameTo = path;
                     }
                 }
-            }
 
-            // Clear any old contributor fields that are now empty
-            CSL_NAME_FIELDS.forEach(field => {
-                if (!contributorsByRole[field] && finalFrontmatterOutput[field]) {
-                    delete finalFrontmatterOutput[field];
-                }
+                const newline = content.slice(0, info.from).endsWith('\r\n') ? '\r\n' : '\n';
+                const yaml = stringifyYaml(ordered).trimEnd().replace(/\r?\n/g, newline);
+                const revised = content.slice(0, info.from) + yaml + newline + content.slice(info.to);
+                if (!this.regenerateBodyOnSave) return revised;
+
+                const bodyStart = getFrontMatterInfo(revised).contentStart;
+                return revised.slice(0, bodyStart) + newline + TemplateEngine.render(this.settings.headerTemplate, variables);
             });
-            
-            const { paths: attachmentPaths, aliases: attachmentAliases } = await this.attachmentManager.prepareAttachments(
-                updatedModalData.attachmentData, newCitekey, true
-            );
-            if (attachmentPaths.length) {
-                finalFrontmatterOutput.attachment = attachmentPaths.map((path, index) => formatAttachmentLink(path, attachmentAliases[index]));
-            } else {
-                delete finalFrontmatterOutput.attachment;
-            }
-            delete finalFrontmatterOutput.pdflink;
-            
-            // Update related note links
-            if (updatedModalData.relatedNotePaths.length > 0) {
-                finalFrontmatterOutput.related = updatedModalData.relatedNotePaths;
-            } else {
-                delete finalFrontmatterOutput.related;
-                delete finalFrontmatterOutput.links;
-            }
-
-            const organizedFrontmatter = organizeFrontmatter(
-                finalFrontmatterOutput,
-                this.settings.frontmatterFieldOrder
-            );
-
-            // Convert frontmatter to YAML string
-            const newFrontmatterString = stringifyYaml(organizedFrontmatter);
-            
-            // Determine note body
-            let newBody: string;
-            if (this.regenerateBodyOnSave) {
-                // Regenerate body from template
-                const templateVariableBuilder = new TemplateVariableBuilderService();
-                const templateVariables = templateVariableBuilder.buildVariables(
-                    organizedFrontmatter as Citation,
-                    updatedModalData.contributors,
-                    attachmentPaths,
-                    updatedModalData.relatedNotePaths,
-                    attachmentAliases
-                );
-                newBody = TemplateEngine.render(this.settings.headerTemplate, templateVariables);
-            } else {
-                // Extract existing body
-                const frontmatterRegex = /^---\n[\s\S]*?\n---\n*/;
-                const match = originalFileContent.match(frontmatterRegex);
-                if (match) {
-                    newBody = originalFileContent.substring(match[0].length);
-                } else {
-                    newBody = originalFileContent;
-                }
-            }
-            
-            // Combine new frontmatter and body
-            const newFullContent = `---\n${newFrontmatterString.trim()}\n---\n\n${newBody.trim()}`;
-            
-            // Update the file
-            await this.app.vault.modify(this.fileToEdit, newFullContent);
-            
-            // Handle file renaming if citekey changed
-            if (newCitekey !== currentCitekey && this.settings.editRenameFileOnCitekeyChange) {
-                const newFileName = await this.generateFileName(organizedFrontmatter);
-                const newPath = this.fileToEdit.parent?.path 
-                    ? `${this.fileToEdit.parent.path}/${newFileName}.md`
-                    : `${newFileName}.md`;
-                
-                if (newPath !== this.fileToEdit.path) {
-                    await this.app.fileManager.renameFile(this.fileToEdit, newPath);
-                }
-            }
-            
+            if (renameTo) await this.app.fileManager.renameFile(this.fileToEdit, renameTo);
             new Notice('Literature note updated successfully');
             this.close();
-            
         } catch (error) {
             console.error('Error updating literature note:', error);
             new Notice(`Failed to update note: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
-    
-    /**
-     * Generate filename from frontmatter data
-     */
-    private async generateFileName(frontmatter: any): Promise<string> {
-        const templateVariableBuilder = new TemplateVariableBuilderService();
-        const templateVariables = templateVariableBuilder.buildVariables(
-            frontmatter,
-            this.contributors,
-            this.attachmentData.flatMap(a => a.path ? [a.path] : []),
-            this.relatedNotePaths,
-            this.attachmentData.flatMap(a => a.path ? [a.alias || ''] : [])
-        );
 
-        let filename = TemplateEngine.render(this.settings.filenameTemplate, templateVariables);
+    private applyFormValues(frontmatter: Record<string, unknown>, citation: Citation): Record<string, unknown> {
+        const { issued, year, month, day, ...fields } = citation;
+        for (const [key, value] of Object.entries(fields)) {
+            if (value === undefined || value === '') delete frontmatter[key];
+            else frontmatter[key] = value;
+        }
+        const storedDate = DateParser.toStorageString(issued ?? DateParser.fromFields(String(year ?? ''), month?.toString(), day?.toString()));
+        if (storedDate) frontmatter.issued = storedDate;
+        else delete frontmatter.issued;
+        for (const key of ['year', 'month', 'day', 'issue']) delete frontmatter[key];
 
-        // Sanitize filename
-        filename = filename.replace(/[\\/:*?"<>|]/g, '-');
-
-        return filename;
+        for (const role of CSL_NAME_FIELDS) {
+            const names = this.contributors.filter(person => person.role === role)
+                .map(({ family, given, literal }) => ({ family, given, literal }))
+                .filter(person => person.family || person.given || person.literal);
+            const original = NameParser.toContributors(this.parsedFrontmatter[role], role);
+            const unchanged = names.length === original.length && names.every((name, index) =>
+                name.family === original[index].family && name.given === original[index].given && name.literal === original[index].literal
+            );
+            if (unchanged) continue;
+            if (!names.length) delete frontmatter[role];
+            else if (role === 'author') frontmatter[role] = names;
+            else frontmatter[role] = NameParser.toStorageStrings(names);
+        }
+        return frontmatter;
     }
 
 }

@@ -1,12 +1,11 @@
 import { App, Notice, Setting, ButtonComponent } from 'obsidian';
-import { NoteSuggestModal } from './note-suggest-modal';
 import { BaseBibliographyModal } from './base-bibliography-modal';
 import { BibliographyPluginSettings } from '../../types/settings';
 import { Contributor, Citation, AttachmentData, AttachmentType } from '../../types/citation';
 import { CitoidService } from '../../services/api/citoid';
 import { CitationService } from '../../services/citation-service';
 import { CitekeyGenerator } from '../../utils/citekey-generator';
-import { CSL_TYPES } from '../../utils/csl-variables';
+import { CSL_NAME_FIELDS, CSL_TYPES } from '../../utils/csl-variables';
 import { NoteCreationService } from '../../services';
 import { DateParser } from '../../utils/date-parser';
 import { NameParser } from '../../utils/name-parser';
@@ -232,7 +231,7 @@ export class BibliographyModal extends BaseBibliographyModal {
 
         this.createContributorsSection(formContainer);
         this.createCoreFieldsSection(formContainer);
-        this.createRelatedNotesSection(formContainer);
+        this.createRelatedNotesButtons(formContainer);
         this.createCitekeySection(formContainer);
         this.createActionButtons(formContainer);
     }
@@ -370,26 +369,6 @@ export class BibliographyModal extends BaseBibliographyModal {
             .addTextArea(t => { this.abstractInput = t.inputEl; t.inputEl.rows = 4; t.inputEl.addClass('bibliography-input-full'); });
     }
 
-    private createRelatedNotesSection(container: HTMLElement): void {
-        const displayEl = container.createDiv({ cls: 'bibliography-related-notes-display' });
-
-        new Setting(container)
-            .setName('Related notes')
-            .setDesc('Link existing notes that relate to this entry')
-            .addButton(btn => btn.setButtonText('Add note').onClick(() => {
-                new NoteSuggestModal(this.app, (file) => {
-                    if (file && !this.relatedNotePaths.includes(file.path)) {
-                        this.relatedNotePaths.push(file.path);
-                        this.updateRelatedNotesDisplay(displayEl);
-                    } else if (file) {
-                        new Notice(`"${file.basename}" is already selected.`);
-                    }
-                }).open();
-            }));
-
-        this.updateRelatedNotesDisplay(displayEl);
-    }
-
     private createCitekeySection(container: HTMLElement): void {
         new Setting(container)
             .setName('Citekey')
@@ -450,7 +429,7 @@ export class BibliographyModal extends BaseBibliographyModal {
             // Type dropdown - find closest match to CSL type
             if (cslData.type) {
                 // Set dropdown value if the type exists in options
-                const typeOption = this.typeDropdown.querySelector(`option[value="${cslData.type}"]`);
+                const typeOption = Array.from(this.typeDropdown.options).some(option => option.value === cslData.type);
                 if (typeOption) {
                     this.typeDropdown.value = cslData.type;
                 } else {
@@ -493,24 +472,18 @@ export class BibliographyModal extends BaseBibliographyModal {
             this.updateDateValidity();
             
             // Language dropdown
-            if (cslData.language) {
-                // Try to match language code or set to "other"
-                const langOption = this.languageDropdown.querySelector(`option[value="${cslData.language}"]`);
-                if (langOption) {
-                    this.languageDropdown.value = cslData.language;
-                } else {
-                    this.languageDropdown.value = 'other';
-                }
+            const language = typeof cslData.language === 'string' ? cslData.language : '';
+            if (!Array.from(this.languageDropdown.options).some(option => option.value === language)) {
+                this.languageDropdown.createEl('option', { text: language, value: language });
             }
+            this.languageDropdown.value = language;
             
             // Clear existing contributors
             this.contributors = [];
             this.contributorsListContainer.empty();
             
-            const contributorTypes = ['author', 'editor', 'translator', 'contributor'];
-
             let hasContributors = false;
-            contributorTypes.forEach(role => {
+            CSL_NAME_FIELDS.forEach(role => {
                 const contributors = NameParser.toContributors(cslData[role], role);
                 if (contributors.length > 0) {
                     hasContributors = true;

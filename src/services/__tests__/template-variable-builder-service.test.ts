@@ -268,6 +268,13 @@ describe('TemplateVariableBuilderService', () => {
         expect(result.linkPaths).toEqual(['path/to/note.md']);
       });
 
+      it('preserves existing related-note wikilinks and exposes raw paths', () => {
+        const links = ['[[Notes/One|Alias]]', 'Notes/Two.md'];
+        const result = service.buildVariables(baseCitation, baseContributors, undefined, links);
+        expect(result.links).toEqual(['[[Notes/One|Alias]]', '[[Notes/Two.md]]']);
+        expect(result.linkPaths).toEqual(['Notes/One', 'Notes/Two.md']);
+      });
+
       it('should create comma-separated links_string', () => {
         const relatedNotePaths = ['note1.md', 'note2.md', 'note3.md'];
         const result = service.buildVariables(baseCitation, baseContributors, undefined, relatedNotePaths);

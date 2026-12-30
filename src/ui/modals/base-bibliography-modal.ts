@@ -1,6 +1,7 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
 import { BibliographyPluginSettings } from '../../types/settings';
-import { Contributor, AttachmentData, AttachmentType, Citation } from '../../types/citation';
+import { Contributor, AttachmentData, AttachmentType } from '../../types/citation';
+import { parseAttachmentLink } from '../../utils/attachment-links';
 import { ContributorField } from '../components/contributor-field';
 import { FileSuggestModal } from '../components/file-suggest-modal';
 import { DownloadAttachmentModal } from './download-attachment-modal';
@@ -198,12 +199,7 @@ export abstract class BaseBibliographyModal extends Modal {
             this.contributorsListContainer,
             contributor,
             (toRemove) => {
-                const index = this.contributors.findIndex(c =>
-                    c.role === toRemove.role &&
-                    c.family === toRemove.family &&
-                    c.given === toRemove.given &&
-                    c.literal === toRemove.literal
-                );
+                const index = this.contributors.indexOf(toRemove);
                 if (index !== -1) {
                     this.contributors.splice(index, 1);
                 }
@@ -234,8 +230,8 @@ export abstract class BaseBibliographyModal extends Modal {
         const list = displayEl.createEl('ul', { cls: 'bibliography-related-notes-list' });
         this.relatedNotePaths.forEach(notePath => {
             const li = list.createEl('li');
-            const basename = notePath.substring(notePath.lastIndexOf('/') + 1);
-            li.createSpan({ text: basename });
+            const { path, alias } = parseAttachmentLink(notePath);
+            li.createSpan({ text: alias || path.substring(path.lastIndexOf('/') + 1) });
             li.createEl('button', {
                 text: '×',
                 cls: 'bibliography-remove-related-note-button'
@@ -259,7 +255,7 @@ export abstract class BaseBibliographyModal extends Modal {
             .setDesc('Link existing notes that relate to this entry')
             .addButton(btn => btn.setButtonText('Add note').onClick(() => {
                 new NoteSuggestModal(this.app, (file) => {
-                    if (file && !this.relatedNotePaths.includes(file.path)) {
+                    if (file && !this.relatedNotePaths.some(link => parseAttachmentLink(link).path === file.path)) {
                         this.relatedNotePaths.push(file.path);
                         this.updateRelatedNotesDisplay(displayEl);
                     } else if (file) {

@@ -1,5 +1,5 @@
 import { Citation, Contributor } from "../types/citation";
-import { formatAttachmentLink } from '../utils/attachment-links';
+import { formatAttachmentLink, parseAttachmentLink } from '../utils/attachment-links';
 
 /**
  * Service responsible for building template variables for use in various templates
@@ -75,10 +75,10 @@ export class TemplateVariableBuilderService {
     // Process related notes if provided
     if (relatedNotePaths && relatedNotePaths.length > 0) {
       // Format as Obsidian wikilinks
-      const formattedLinks = relatedNotePaths.map(path => `[[${path}]]`);
+      const formattedLinks = relatedNotePaths.map(path => path.startsWith('[[') ? path : `[[${path}]]`);
 
       variables.links = formattedLinks; // Array of wikilinks
-      variables.linkPaths = relatedNotePaths; // Array of raw paths
+      variables.linkPaths = relatedNotePaths.map(path => parseAttachmentLink(path).path);
       variables.links_string = formattedLinks.join(', '); // Comma-separated string of wikilinks
     } else {
       // Ensure variables exist even if empty
