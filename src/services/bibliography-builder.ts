@@ -336,12 +336,31 @@ export class BibliographyBuilder {
             return;
         }
         try {
-            const dataArray = literatureNotes.map(note => this.normalizeFrontmatterForExport(note.frontmatter));
-            
-            const bib = new Cite(dataArray).get({ style: 'bibtex', type: 'string' });
-            // Use the configured BibTeX file path directly
-            let bibtexPath = this.settings.bibtexFilePath;
-            bibtexPath = normalizePath(bibtexPath);
+            const dataArray = literatureNotes.map(note => {
+                const entry = this.normalizeFrontmatterForExport(note.frontmatter);
+                const key = String(entry.id);
+                if (!key || /[\s,{}()\\"\x00-\x1f]/.test(key)) {
+                    throw new Error(`Invalid BibTeX citekey in ${note.file.path}: ${key}`);
+                }
+                return { ...entry, 'citation-key': key };
+            });
+
+            // Citation.js otherwise strips punctuation even from explicit citation keys.
+            // Change its global config only for the synchronous formatting call.
+            const config = Cite.plugins.config.get('@bibtex').format;
+            const checkLabel = config.checkLabel;
+            let bib: string;
+            try {
+                config.checkLabel = false;
+                bib = new Cite(dataArray).get({ style: 'bibtex', type: 'string' });
+            } finally {
+                config.checkLabel = checkLabel;
+            }
+            const bibtexPath = normalizePath(this.settings.bibtexFilePath);
+            const parent = bibtexPath.slice(0, Math.max(0, bibtexPath.lastIndexOf('/')));
+            if (parent && !this.app.vault.getAbstractFileByPath(parent)) {
+                await this.app.vault.createFolder(parent);
+            }
             const existing = this.app.vault.getAbstractFileByPath(bibtexPath);
             if (existing instanceof TFile) {
                 await this.app.vault.modify(existing, bib);
@@ -352,7 +371,7 @@ export class BibliographyBuilder {
             new Notice(`BibTeX file exported to ${bibtexPath}`);
         } catch (error) {
             console.error('Error exporting BibTeX file:', error);
-            new Notice('Error exporting BibTeX file. See console for details.');
+            new Notice(`Could not export BibTeX: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
 
