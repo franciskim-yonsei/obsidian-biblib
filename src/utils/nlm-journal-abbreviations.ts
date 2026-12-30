@@ -7,6 +7,16 @@ interface NlmJournalAbbreviationData {
 
 const data = nlmJournalData as NlmJournalAbbreviationData;
 
+// Publisher/Crossref titles and common shorthand not indexed by the NLM list.
+const journalAliases = new Map([
+    ['proceedings of national academy of sciences', 'Proc Natl Acad Sci U S A'],
+    ['pnas', 'Proc Natl Acad Sci U S A'],
+]);
+
+function ownValue(index: Record<string, string>, key: string): string | undefined {
+    return Object.prototype.hasOwnProperty.call(index, key) ? index[key] : undefined;
+}
+
 /**
  * Normalize journal titles/abbreviations for matching against the bundled NLM
  * PubMed journal list. This intentionally ignores punctuation, accents, case,
@@ -67,7 +77,7 @@ function lookupByIssn(issn: unknown): string | undefined {
     const issns = Array.isArray(issn) ? issn : String(issn).split(/[;,]\s*/);
     for (const value of issns) {
         for (const key of issnKeys(String(value))) {
-            const abbr = data.issn[key];
+            const abbr = ownValue(data.issn, key);
             if (abbr) return abbr;
         }
     }
@@ -79,7 +89,7 @@ function lookupByTitle(title: unknown): string | undefined {
     if (!title || typeof title !== 'string') return undefined;
 
     for (const key of titleKeys(title)) {
-        const abbr = data.title[key];
+        const abbr = ownValue(data.title, key) || journalAliases.get(key);
         if (abbr) return abbr;
     }
 
@@ -93,4 +103,20 @@ function lookupByTitle(title: unknown): string | undefined {
  */
 export function lookupNlmJournalAbbreviation(title?: unknown, issn?: unknown): string | undefined {
     return lookupByIssn(issn) || lookupByTitle(title);
+}
+
+/** Return the NLM suggestion for a journal article, not for books or websites. */
+export function suggestJournalAbbreviation(entry: Record<string, unknown>): string | undefined {
+    if (entry.type !== 'article-journal') return undefined;
+    return lookupNlmJournalAbbreviation(entry['container-title'] || entry.journal, entry.ISSN) ||
+        lookupNlmJournalAbbreviation(entry['container-title-short'] || entry.journalAbbreviation);
+}
+
+/** Prefer the NLM form on import, but retain an unmatched provider abbreviation as supplied. */
+export function populateJournalAbbreviation(entry: Record<string, unknown>): void {
+    if (entry.type !== 'article-journal') return;
+    const provided = [entry['container-title-short'], entry.journalAbbreviation]
+        .find(value => typeof value === 'string' && value.trim());
+    const abbreviation = suggestJournalAbbreviation(entry) || provided;
+    if (abbreviation) entry['container-title-short'] = abbreviation;
 }

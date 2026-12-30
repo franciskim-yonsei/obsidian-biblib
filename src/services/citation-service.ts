@@ -13,31 +13,11 @@ import { DateParser } from '../utils/date-parser';
 import { CitoidService } from './api/citoid';
 import { Notice } from 'obsidian';
 import { CitekeyGenerator } from '../utils/citekey-generator'; // Adjust path if needed
-import { lookupNlmJournalAbbreviation } from '../utils/nlm-journal-abbreviations';
+import { populateJournalAbbreviation } from '../utils/nlm-journal-abbreviations';
 
 
 // --- Zotero to CSL Mapping Logic (Full Adaptation) ---
 // Type mappings and field mappings are now loaded from src/data/zotero-mappings.json
-
-const normalizeJournalAbbreviation = (value: unknown): string | undefined => {
-    if (typeof value !== 'string') return undefined;
-    const normalized = value.replace(/\./g, '').replace(/\s+/g, ' ').trim();
-    return normalized || undefined;
-};
-
-function applyNlmJournalAbbreviation(cslData: Record<string, any>): void {
-    const nlmAbbreviation = lookupNlmJournalAbbreviation(cslData['container-title'], cslData.ISSN) ||
-        lookupNlmJournalAbbreviation(cslData['container-title-short']);
-
-    if (nlmAbbreviation) {
-        cslData['container-title-short'] = nlmAbbreviation;
-        return;
-    }
-
-    if (cslData['container-title-short']) {
-        cslData['container-title-short'] = normalizeJournalAbbreviation(cslData['container-title-short']) || cslData['container-title-short'];
-    }
-}
 
 const mapZoteroCreatorToCsl = (creator: any): { literal: string } | { family: string, given?: string } | undefined => {
     if (!creator) return undefined;
@@ -170,7 +150,7 @@ export class CitationService {
         }
 
         entry.type = entry.type || 'document';
-        applyNlmJournalAbbreviation(entry);
+        populateJournalAbbreviation(entry);
 
         if (!entry.id || typeof entry.id !== 'string' || entry.id.trim() === '') {
             entry.id = CitekeyGenerator.generate(entry, this.citekeyOptions);
@@ -287,6 +267,17 @@ export class CitationService {
             // Use the robust direct mapping
             const cslData = this.mapZoteroToCslRobust(zoteroItem);
 
+            if (cslData._extraFieldContent) {
+                const extraFields = parseExtraField(cslData._extraFieldContent);
+                delete extraFields.id;
+                delete extraFields.type;
+                for (const [key, value] of Object.entries(extraFields)) {
+                    cslData[key] = value;
+                }
+                delete cslData._extraFieldContent;
+            }
+            populateJournalAbbreviation(cslData);
+
             // --- Citekey Handling ---
             let generatedCitekey = false;
             // Prefer Zotero key if configured and available
@@ -306,25 +297,6 @@ export class CitationService {
             if (generatedCitekey && (cslData.id === cslData.DOI || cslData.id === cslData.URL)) {
                  console.warn(`Generated citekey ${cslData.id} conflicts with DOI/URL. Consider refining generation pattern.`);
             }
-
-
-            // --- Optional: Integrate "Extra" field post-processing ---
-            if (cslData._extraFieldContent) {
-                const extraCslFields = parseExtraField(cslData._extraFieldContent);
-                // Merge extra fields. Be careful about overwriting crucial fields like 'type' or 'id'
-                // unless specifically intended by the 'extra' field content.
-                for (const key in extraCslFields) {
-                    if (key !== 'id' && key !== 'type') { // Protect essential fields
-                         cslData[key] = extraCslFields[key];
-                    } else if (key === 'type' && extraCslFields[key]) {
-                         // Allow type override from extra if valid CSL type? Risky.
-                         console.warn(`Type override attempted via 'extra' field: ${extraCslFields[key]}`);
-                         // cslData[key] = extraCslFields[key]; // Uncomment cautiously
-                    }
-                }
-                delete cslData._extraFieldContent; // Clean up
-            }
-            // --- End Extra Field Handling ---
 
 
             // Final check for essential fields
@@ -353,8 +325,8 @@ export class CitationService {
                     throw new Error("Citation.js fallback resulted in empty data.");
                 }
 
-                 // Ensure type exists
                 entry.type = entry.type || 'document';
+                populateJournalAbbreviation(entry);
 
                  // Handle ID from fallback
                 if (!entry.id || typeof entry.id !== 'string' || entry.id.trim() === '') {
@@ -364,7 +336,6 @@ export class CitationService {
                     entry.id = CitekeyGenerator.generate(entry, this.citekeyOptions);
                 }
 
-                applyNlmJournalAbbreviation(entry);
                 return entry;
              } catch(fallbackError: any) {
                 console.error('Citation.js fallback also failed:', fallbackError);
@@ -550,8 +521,6 @@ export class CitationService {
                 delete csl[lowerField];
             }
         });
-        
-        applyNlmJournalAbbreviation(csl);
         
         // Special handling for accessed date - ensure it has proper date-parts structure
         if (csl.accessed) {

@@ -10,6 +10,7 @@ import { CSL_TYPES } from '../../utils/csl-variables';
 import { NoteCreationService } from '../../services';
 import { DateParser } from '../../utils/date-parser';
 import { NameParser } from '../../utils/name-parser';
+import { suggestJournalAbbreviation } from '../../utils/nlm-journal-abbreviations';
 import {
     ERROR_MESSAGES,
     SUCCESS_MESSAGES,
@@ -30,6 +31,7 @@ export class BibliographyModal extends BaseBibliographyModal {
     private urlInput: HTMLInputElement;
     private containerTitleInput: HTMLInputElement;
     private containerTitleShortInput: HTMLInputElement;
+    private abbreviationEdited = false;
     private dateInput: HTMLInputElement;
     private publisherInput: HTMLInputElement;
     private publisherPlaceInput: HTMLInputElement;
@@ -283,7 +285,10 @@ export class BibliographyModal extends BaseBibliographyModal {
 
                 dropdown.setValue('article-journal');
                 this.typeDropdown = dropdown.selectEl;
-                dropdown.onChange(v => { if (v.startsWith('divider')) dropdown.setValue('article-journal'); });
+                dropdown.onChange(v => {
+                    if (v.startsWith('divider')) dropdown.setValue('article-journal');
+                    this.updateJournalAbbreviation();
+                });
             });
 
         // Title
@@ -304,11 +309,19 @@ export class BibliographyModal extends BaseBibliographyModal {
 
         // Container title
         new Setting(container).setName('Container title').setDesc('Journal, book, or website name')
-            .addText(t => { this.containerTitleInput = t.inputEl; t.inputEl.addClass('bibliography-input-full'); });
+            .addText(t => {
+                this.containerTitleInput = t.inputEl;
+                t.inputEl.addClass('bibliography-input-full');
+                t.onChange(() => this.updateJournalAbbreviation());
+            });
 
-        // Container title short
-        new Setting(container).setName('Container title short').setDesc('Journal abbreviation (e.g., J Neurosci)')
-            .addText(t => { this.containerTitleShortInput = t.inputEl; t.inputEl.addClass('bibliography-input-full'); });
+        new Setting(container).setName('Container title short')
+            .setDesc('Journal abbreviation. Filled from the NLM catalog when recognized; you can override it.')
+            .addText(t => {
+                this.containerTitleShortInput = t.inputEl;
+                t.inputEl.addClass('bibliography-input-full');
+                t.onChange(() => { this.abbreviationEdited = true; });
+            });
 
         // Date
         new Setting(container).setName('Date').setDesc('Publication date (YYYY, YYYY-MM, or YYYY-MM-DD)')
@@ -437,7 +450,7 @@ export class BibliographyModal extends BaseBibliographyModal {
     /**
      * Populate form fields from CSL data (e.g., from Citoid or Zotero)
      */
-    public populateFormFromCitoid(cslData: any): void {
+    public populateFormFromCitoid(cslData: any, preserveStoredAbbreviation = false): void {
         // Only proceed if we have form elements initialized
         if (!this.isInitialized) {
             console.warn('Cannot populate form before it is initialized');
@@ -445,17 +458,6 @@ export class BibliographyModal extends BaseBibliographyModal {
         }
         
         try {
-            // ID field - use cslData.id but allow changing
-            if (cslData.id) {
-                this.idInput.value = cslData.id;
-            }
-            
-            // Auto-generate ID if not present but we have author and year
-            if (!cslData.id && (cslData.author || cslData.issued)) {
-                const citekey = CitekeyGenerator.generate(cslData, this.settings.citekeyOptions);
-                this.idInput.value = citekey;
-            }
-            
             // Type dropdown - find closest match to CSL type
             if (cslData.type) {
                 // Set dropdown value if the type exists in options
@@ -475,7 +477,15 @@ export class BibliographyModal extends BaseBibliographyModal {
             this.pageInput.value = cslData.page || '';
             this.urlInput.value = cslData.URL || '';
             this.containerTitleInput.value = cslData['container-title'] || cslData.journal || '';
-            this.containerTitleShortInput.value = cslData['container-title-short'] || cslData.journalAbbreviation || '';
+            const supplied = cslData['container-title-short'] || cslData.journalAbbreviation || '';
+            const suggested = suggestJournalAbbreviation({ ...cslData, type: this.typeDropdown.value });
+            const abbreviation = preserveStoredAbbreviation && supplied ? supplied : suggested || supplied;
+            this.containerTitleShortInput.value = abbreviation;
+            this.abbreviationEdited = Boolean(supplied && (preserveStoredAbbreviation || !suggested));
+
+            this.idInput.value = cslData.id || (cslData.author || cslData.issued ? CitekeyGenerator.generate({
+                ...cslData, 'container-title-short': abbreviation,
+            }, this.settings.citekeyOptions) : '');
             this.publisherInput.value = cslData.publisher || '';
             this.publisherPlaceInput.value = cslData['publisher-place'] || '';
             this.volumeInput.value = cslData.volume || '';
@@ -539,6 +549,14 @@ export class BibliographyModal extends BaseBibliographyModal {
             console.error('Error populating form from CSL data:', error);
             new Notice('Error populating form. Some fields may be incomplete.');
         }
+    }
+
+    private updateJournalAbbreviation(): void {
+        if (this.abbreviationEdited) return;
+        this.containerTitleShortInput.value = suggestJournalAbbreviation({
+            type: this.typeDropdown.value,
+            'container-title': this.containerTitleInput.value,
+        }) || '';
     }
 
     private isValidStoredDate(value: string): boolean {

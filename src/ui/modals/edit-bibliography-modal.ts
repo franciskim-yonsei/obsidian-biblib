@@ -211,7 +211,7 @@ export class EditBibliographyModal extends BibliographyModal {
         }
         
         // Use the parent class method to populate the form
-        this.populateFormFromCitoid(cslData);
+        this.populateFormFromCitoid(cslData, true);
         
         // Update attachment display
         if (this.attachmentsDisplayEl) {

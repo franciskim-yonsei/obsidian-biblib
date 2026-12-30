@@ -69,6 +69,18 @@ describe('CitationService Integration', () => {
             expect(csl['container-title-short']).toBe('J Neurosci');
         });
 
+        it('uses ISSN from Zotero Extra before generating the citekey', () => {
+            service = new CitationService({ citekeyTemplate: '{{author|lowercase}}_{{container-title-short}}' });
+            const entry = service.parseZoteroItem({
+                itemType: 'journalArticle',
+                title: 'An example with no journal title',
+                creators: [{ creatorType: 'author', lastName: 'Smith' }],
+                extra: 'ISSN: 2041-1723',
+            });
+            expect(entry['container-title-short']).toBe('Nat Commun');
+            expect(entry.id).toMatch(/smith_natcommun/i);
+        });
+
         it('should generate a citekey from the template', () => {
             const zoteroItem = {
                 itemType: 'journalArticle',
@@ -80,6 +92,13 @@ describe('CitationService Integration', () => {
             const csl = service.parseZoteroItem(zoteroItem);
 
             expect(csl.id).toMatch(/smith2023/i);
+        });
+    });
+
+    describe('parseBibTeX', () => {
+        it('recognizes the publisher title for PNAS', () => {
+            const entry = service.parseBibTeX('@article{example, title={Example}, journal={Proceedings of the National Academy of Sciences}}');
+            expect(entry['container-title-short']).toBe('Proc Natl Acad Sci U S A');
         });
     });
 
