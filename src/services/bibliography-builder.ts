@@ -1,4 +1,4 @@
-import { App, Notice, TFile, Vault, normalizePath } from 'obsidian';
+import { App, Notice, TFile, normalizePath } from 'obsidian';
 import { BibliographyPluginSettings, hasLiteratureNoteTag } from '../types';
 import Cite from 'citation-js';
 import '@citation-js/plugin-bibtex';
@@ -339,7 +339,7 @@ export class BibliographyBuilder {
             const dataArray = literatureNotes.map(note => {
                 const entry = this.normalizeFrontmatterForExport(note.frontmatter);
                 const key = String(entry.id);
-                if (!key || /[\s,{}()\\"\x00-\x1f]/.test(key)) {
+                if (!key || /[\s,{}()\\"\p{Cc}]/u.test(key)) {
                     throw new Error(`Invalid BibTeX citekey in ${note.file.path}: ${key}`);
                 }
                 return { ...entry, 'citation-key': key };

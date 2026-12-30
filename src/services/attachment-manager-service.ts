@@ -260,7 +260,7 @@ export class AttachmentManagerService {
       if (base && base !== '/' && !this.app.vault.getAbstractFileByPath(base)) {
         await this.app.vault.createFolder(base);
       }
-      const folderName = citekey.replace(/[\\/:*?"<>|\x00-\x1f]|[. ]+$/g, '_') || id;
+      const folderName = citekey.replace(/[\\/:*?"<>|\p{Cc}]|[. ]+$/gu, '_') || id;
       const folder = this.settings.createAttachmentSubfolder ? normalizePath(`${base}/${folderName}`) : base;
       if (folder !== base && !this.app.vault.getAbstractFileByPath(folder)) {
         await this.app.vault.createFolder(folder);

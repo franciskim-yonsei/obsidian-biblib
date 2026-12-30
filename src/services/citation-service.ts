@@ -1,6 +1,6 @@
 import Cite from 'citation-js';
 import '@citation-js/plugin-bibtex';
-import { Citation, CslName, CslDate, ZoteroItem, ZoteroCreator, CreatorInput } from '../types/citation';
+import { CslName, CslDate } from '../types/citation';
 import {
     ZOTERO_TYPES_TO_CSL,
     EXTRA_FIELDS_CSL_MAP,
@@ -319,7 +319,7 @@ export class CitationService {
                 const cite = new Cite([zoteroItem], { forceType: '@zotero/json' }); // Hint type if possible
                 const jsonString = cite.get({ style: 'csl', type: 'string' });
                 const data = JSON.parse(jsonString);
-                let entry = Array.isArray(data) ? data[0] : data;
+                const entry = Array.isArray(data) ? data[0] : data;
 
                 if (!entry) {
                     throw new Error("Citation.js fallback resulted in empty data.");

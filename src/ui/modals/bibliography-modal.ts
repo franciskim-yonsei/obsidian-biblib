@@ -1,7 +1,7 @@
 import { App, Notice, Setting, ButtonComponent } from 'obsidian';
 import { BaseBibliographyModal } from './base-bibliography-modal';
 import { BibliographyPluginSettings } from '../../types/settings';
-import { Contributor, Citation, AttachmentData, AttachmentType } from '../../types/citation';
+import { Citation, AttachmentData, AttachmentType } from '../../types/citation';
 import { CitoidService } from '../../services/api/citoid';
 import { CitationService } from '../../services/citation-service';
 import { CitekeyGenerator } from '../../utils/citekey-generator';
@@ -13,8 +13,7 @@ import { suggestJournalAbbreviation } from '../../utils/nlm-journal-abbreviation
 import {
     ERROR_MESSAGES,
     SUCCESS_MESSAGES,
-    UI_TEXT,
-    NOTICE_DURATION_SHORT
+    UI_TEXT
 } from '../../constants';
 
 export class BibliographyModal extends BaseBibliographyModal {
@@ -216,7 +215,7 @@ export class BibliographyModal extends BaseBibliographyModal {
                     }
                     this.populateFormFromCitoid(normalizedData);
                     new Notice(SUCCESS_MESSAGES.BIBTEX_PARSED);
-                } catch (error) {
+                } catch {
                     new Notice(ERROR_MESSAGES.BIBTEX_PARSE_FAILED);
                 } finally {
                     button.setDisabled(false);

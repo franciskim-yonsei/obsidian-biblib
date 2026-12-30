@@ -244,7 +244,12 @@ export class EditBibliographyModal extends BibliographyModal {
         const storedDate = DateParser.toStorageString(issued ?? DateParser.fromFields(String(year ?? ''), month?.toString(), day?.toString()));
         if (storedDate) frontmatter.issued = storedDate;
         else delete frontmatter.issued;
-        for (const key of ['year', 'month', 'day', 'issue']) delete frontmatter[key];
+        for (const key of ['year', 'month', 'day']) delete frontmatter[key];
+        const originalNumber = this.parsedFrontmatter.number || this.parsedFrontmatter.issue || '';
+        if (frontmatter.issue !== undefined && String(citation.number ?? '') !== String(originalNumber)) {
+            if (citation.number === undefined) delete frontmatter.issue;
+            else frontmatter.issue = citation.number;
+        }
 
         for (const role of CSL_NAME_FIELDS) {
             const names = this.contributors.filter(person => person.role === role)
