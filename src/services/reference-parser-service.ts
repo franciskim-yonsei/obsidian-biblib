@@ -115,11 +115,13 @@ export class ReferenceParserService {
         } catch (error) {
           // Log the error but return a partial result to avoid failing the entire batch
           console.error('Error parsing BibTeX entry:', error, entry);
+          const originalId = this.extractBibTeXCitekey(entry);
           return {
+            originalId,
             cslData: { 
               type: 'document', 
               title: 'Error parsing entry', 
-              id: this.extractBibTeXCitekey(entry) || 'error'
+              id: originalId || 'error'
             },
             sourceFormat: 'bibtex' as const,
             parsingErrors: [`Failed to parse entry: ${error instanceof Error ? error.message : String(error)}`]
@@ -149,7 +151,7 @@ export class ReferenceParserService {
       return entries.map(entry => {
         try {
           // Basic structure validation
-          if (!entry || typeof entry !== 'object') {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
             throw new Error('Invalid CSL-JSON entry format');
           }
           
@@ -193,12 +195,14 @@ export class ReferenceParserService {
           } as ParsedReference;
         } catch (error) {
           console.error('Error processing CSL-JSON entry:', error, entry);
+          const originalId = typeof entry?.id === 'string' ? entry.id : undefined;
           return {
             cslData: { 
               type: 'document', 
               title: 'Error parsing entry', 
-              id: entry.id || 'error'
+              id: originalId || 'error'
             },
+            originalId,
             sourceFormat: 'csl-json' as const,
             parsingErrors: [`Failed to parse entry: ${error instanceof Error ? error.message : String(error)}`]
           } as ParsedReference;

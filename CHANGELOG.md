@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fill recognized journal abbreviations while typing or importing, including the publisher title for PNAS.
+- Download URL attachments in create and edit forms, show progress and errors, and preserve attachment aliases.
+- Preserve original citekeys in BibTeX exports and leave note bodies intact on metadata-only saves.
+- Report malformed bulk-import entries rather than creating placeholder notes for them.
 - Resolve valid ISBNs through a validated Google Books page and direct Open Library fallback when Citoid's identifier lookup fails
 - Stop retrying the same Citoid endpoint and stop treating ISBNs or empty NCBI responses as PubMed records
 

@@ -129,8 +129,12 @@ export class NoteCreationService {
       if (this.settings.openNoteOnCreate) {
         const newFile = this.app.vault.getAbstractFileByPath(notePath);
         if (newFile instanceof TFile) {
-          const leaf = this.app.workspace.getLeaf(false);
-          await leaf.openFile(newFile);
+          try {
+            await this.app.workspace.getLeaf(false).openFile(newFile);
+          } catch (error) {
+            console.error('Could not open the new literature note:', error);
+            new Notice(`Note saved but could not be opened: ${notePath}`);
+          }
         }
       }
       
@@ -242,6 +246,10 @@ export class NoteCreationService {
         
         const parsedRef = parsedReferences[i];
         const refTitle = parsedRef.cslData.title || 'Untitled';
+        if (parsedRef.parsingErrors?.length) {
+          errors.push({ entryTitle: parsedRef.originalId || refTitle, message: parsedRef.parsingErrors.join('; ') });
+          continue;
+        }
         new Notice(`Importing reference ${i + 1} of ${totalReferences}: ${refTitle}`, 2000);
         
         try {
