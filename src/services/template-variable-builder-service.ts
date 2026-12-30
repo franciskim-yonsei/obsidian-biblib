@@ -1,4 +1,5 @@
 import { Citation, Contributor } from "../types/citation";
+import { formatAttachmentLink } from '../utils/attachment-links';
 
 /**
  * Service responsible for building template variables for use in various templates
@@ -55,11 +56,7 @@ export class TemplateVariableBuilderService {
     // Process attachment paths if provided
     if (attachmentPaths && attachmentPaths.length > 0) {
       // For each attachment path, create formatted links
-      const formattedAttachments = attachmentPaths.map((path, index) => {
-        const configuredAlias = attachmentAliases?.[index]?.trim();
-        const alias = configuredAlias || this.defaultAttachmentAlias(path);
-        return `[[${path}|${alias}]]`;
-      });
+      const formattedAttachments = attachmentPaths.map((path, index) => formatAttachmentLink(path, attachmentAliases?.[index]));
       
       // Set all attachment-related variables
       variables.pdflink = attachmentPaths;
@@ -91,12 +88,6 @@ export class TemplateVariableBuilderService {
     }
 
     return variables;
-  }
-  
-  private defaultAttachmentAlias(path: string): string {
-    if (path.endsWith('.pdf')) return 'PDF';
-    if (path.endsWith('.epub')) return 'EPUB';
-    return path.split('.').pop()?.toUpperCase() || 'FILE';
   }
   
   /**

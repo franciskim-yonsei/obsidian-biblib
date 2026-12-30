@@ -14,13 +14,15 @@ The creation modal offers several ways to populate the bibliographic fields:
 
 ![The creation modal with empty fields](assets/screenshots/create-note-modal.png)
 
-Select the reference type (journal article, book, etc.), add contributors (authors, editors), and fill in any other relevant fields. You can also attach files or link to related notes at this stage. Review the generated citekey, then click **"Create Note"**.
+Select the reference type (journal article, book, etc.), add contributors (authors, editors), and fill in any other relevant fields. For journal articles, BibLib fills **Container title short** from the bundled NLM catalog when it recognizes the journal. You can replace the suggestion or supply an abbreviation for an unlisted journal. Review the generated citekey, then click **Create note**.
+
+To attach a remote file in the create or edit form, click **Download URL**, enter a direct file link, and click **Queue download**. The download starts when you save the note. For an existing note, the **Add attachment to current literature note** command also lets you download a file immediately. An article landing page or a publisher login page is not a direct file link.
 
 ![The creation modal after fetching metadata from a DOI](assets/screenshots/doi-fetched.png)
 
 ## Editing a literature note
 
-With a literature note open, run **"BibLib: Edit Literature Note"** from the command palette. The edit modal opens with the note's current metadata pre-filled. After making changes, click **"Save"**.
+With a literature note open, run **"BibLib: Edit Literature Note"** from the command palette. The edit modal opens with the note's current metadata pre-filled. After making changes, click **Save changes**.
 
 The edit modal also offers options to regenerate the citekey and regenerate the note body from the content template. Each is controlled by a checkbox in the modal. If the citekey changes and the rename setting is enabled, the file is renamed to match.
 

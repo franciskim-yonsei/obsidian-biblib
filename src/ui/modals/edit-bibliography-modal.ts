@@ -14,8 +14,11 @@ import { NameParser } from '../../utils/name-parser';
 import { organizeFrontmatter } from '../../utils/frontmatter-organization';
 import { CitoidService } from '../../services/api/citoid';
 import { NoteCreationService, CitationService, TemplateVariableBuilderService } from '../../services';
+import { AttachmentManagerService } from '../../services/attachment-manager-service';
+import { formatAttachmentLink, parseAttachmentLink } from '../../utils/attachment-links';
 
 export class EditBibliographyModal extends BibliographyModal {
+    protected override submitLabel = 'Save changes';
     private fileToEdit: TFile;
     private parsedFrontmatter: any;
     
@@ -33,6 +36,7 @@ export class EditBibliographyModal extends BibliographyModal {
         citoidService: CitoidService,
         citationService: CitationService,
         noteCreationService: NoteCreationService,
+        private attachmentManager: AttachmentManagerService,
         fileToEdit: TFile
     ) {
         super(app, settings, citoidService, citationService, noteCreationService, false); // false = not opened via command
@@ -172,30 +176,10 @@ export class EditBibliographyModal extends BibliographyModal {
         }
         
         // Populate attachments
-        if (frontmatter.attachment || frontmatter.pdflink) {
-            const attachments = frontmatter.attachment || frontmatter.pdflink;
-            if (Array.isArray(attachments)) {
-                // Filter to ensure only valid string paths are processed
-                const validPaths = attachments.filter(path =>
-                    typeof path === 'string' && path.trim().length > 0
-                );
-                validPaths.forEach(path => {
-                    // Strip Obsidian wikilink formatting if present (e.g., "[[path|PDF]]" -> "path")
-                    const rawPath = this.extractRawPathFromWikilink(path);
-                    this.attachmentData.push({
-                        type: AttachmentType.LINK,
-                        path: rawPath
-                    });
-                });
-            } else if (typeof attachments === 'string' && attachments.trim().length > 0) {
-                // Strip Obsidian wikilink formatting if present
-                const rawPath = this.extractRawPathFromWikilink(attachments);
-                this.attachmentData.push({
-                    type: AttachmentType.LINK,
-                    path: rawPath
-                });
-            }
-        }
+        const attachments = frontmatter.attachment || frontmatter.pdflink;
+        this.attachmentData = (Array.isArray(attachments) ? attachments : [attachments])
+            .filter((value): value is string => typeof value === 'string' && !!value.trim())
+            .map(value => ({ type: AttachmentType.LINK, ...parseAttachmentLink(value) }));
         
         // Populate related notes
         if (frontmatter.related || frontmatter.links) {
@@ -232,7 +216,7 @@ export class EditBibliographyModal extends BibliographyModal {
         try {
             // Get updated modal data
             const updatedModalData = {
-                citation: this.getFormValues(),
+                citation,
                 contributors: this.contributors,
                 additionalFields: [],
                 attachmentData: this.attachmentData,
@@ -323,25 +307,15 @@ export class EditBibliographyModal extends BibliographyModal {
                 }
             });
             
-            // Update attachment links
-            if (updatedModalData.attachmentData.length > 0) {
-                const attachmentPaths = updatedModalData.attachmentData.map(a => a.path).filter((p): p is string => p !== undefined);
-                // Format attachment paths as Obsidian wikilinks (same logic as TemplateVariableBuilderService)
-                const formattedAttachments = attachmentPaths.map(path => {
-                    if (path.endsWith('.pdf')) {
-                        return `[[${path}|PDF]]`;
-                    } else if (path.endsWith('.epub')) {
-                        return `[[${path}|EPUB]]`;
-                    } else {
-                        const extension = path.split('.').pop()?.toUpperCase() || 'FILE';
-                        return `[[${path}|${extension}]]`;
-                    }
-                });
-                finalFrontmatterOutput.attachment = formattedAttachments;
+            const { paths: attachmentPaths, aliases: attachmentAliases } = await this.attachmentManager.prepareAttachments(
+                updatedModalData.attachmentData, newCitekey, true
+            );
+            if (attachmentPaths.length) {
+                finalFrontmatterOutput.attachment = attachmentPaths.map((path, index) => formatAttachmentLink(path, attachmentAliases[index]));
             } else {
                 delete finalFrontmatterOutput.attachment;
-                delete finalFrontmatterOutput.pdflink;
             }
+            delete finalFrontmatterOutput.pdflink;
             
             // Update related note links
             if (updatedModalData.relatedNotePaths.length > 0) {
@@ -367,8 +341,9 @@ export class EditBibliographyModal extends BibliographyModal {
                 const templateVariables = templateVariableBuilder.buildVariables(
                     organizedFrontmatter as Citation,
                     updatedModalData.contributors,
-                    updatedModalData.attachmentData.map(a => a.path).filter((p): p is string => p !== undefined),
-                    updatedModalData.relatedNotePaths
+                    attachmentPaths,
+                    updatedModalData.relatedNotePaths,
+                    attachmentAliases
                 );
                 newBody = TemplateEngine.render(this.settings.headerTemplate, templateVariables);
             } else {
@@ -405,7 +380,7 @@ export class EditBibliographyModal extends BibliographyModal {
             
         } catch (error) {
             console.error('Error updating literature note:', error);
-            new Notice(`Failed to update note: ${error.message}`);
+            new Notice(`Failed to update note: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
     
@@ -417,8 +392,9 @@ export class EditBibliographyModal extends BibliographyModal {
         const templateVariables = templateVariableBuilder.buildVariables(
             frontmatter,
             this.contributors,
-            this.attachmentData.map(a => a.path).filter((p): p is string => p !== undefined),
-            this.relatedNotePaths
+            this.attachmentData.flatMap(a => a.path ? [a.path] : []),
+            this.relatedNotePaths,
+            this.attachmentData.flatMap(a => a.path ? [a.alias || ''] : [])
         );
 
         let filename = TemplateEngine.render(this.settings.filenameTemplate, templateVariables);
@@ -429,17 +405,4 @@ export class EditBibliographyModal extends BibliographyModal {
         return filename;
     }
 
-    /**
-     * Extract raw path from Obsidian wikilink format
-     * e.g., "[[path/to/file.pdf|PDF]]" -> "path/to/file.pdf"
-     * If the input is not a wikilink, returns it unchanged.
-     */
-    private extractRawPathFromWikilink(input: string): string {
-        // Match [[path|alias]] or [[path]] format
-        const wikiLinkMatch = input.match(/^\[\[([^\]|]+)(?:\|[^\]]+)?\]\]$/);
-        if (wikiLinkMatch) {
-            return wikiLinkMatch[1];
-        }
-        return input;
-    }
 }

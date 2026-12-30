@@ -3,6 +3,7 @@ import { BibliographyPluginSettings } from '../../types/settings';
 import { Contributor, AttachmentData, AttachmentType, Citation } from '../../types/citation';
 import { ContributorField } from '../components/contributor-field';
 import { FileSuggestModal } from '../components/file-suggest-modal';
+import { DownloadAttachmentModal } from './download-attachment-modal';
 import { NoteSuggestModal } from './note-suggest-modal';
 import { CitationService } from '../../services/citation-service';
 import { NoteCreationService } from '../../services';
@@ -89,19 +90,10 @@ export abstract class BaseBibliographyModal extends Modal {
      * Handle adding a URL attachment that should be downloaded into the vault.
      */
     protected addDownloadAttachment(): void {
-        const sourceUrl = window.prompt('URL to download and store');
-        if (!sourceUrl?.trim()) return;
-
-        const filename = window.prompt('Filename (optional)') || undefined;
-        const alias = window.prompt('Attachment alias (optional, e.g. SI)') || undefined;
-
-        this.attachmentData.push({
-            type: AttachmentType.DOWNLOAD,
-            url: sourceUrl.trim(),
-            filename: filename?.trim() || undefined,
-            alias: alias?.trim() || undefined
-        });
-        this.updateAttachmentsDisplay();
+        new DownloadAttachmentModal(this.app, attachment => {
+            this.attachmentData.push(attachment);
+            this.updateAttachmentsDisplay();
+        }).open();
     }
 
     /**
@@ -125,7 +117,7 @@ export abstract class BaseBibliographyModal extends Modal {
         this.attachmentData.forEach((attachment, index) => {
             const li = list.createEl('li');
             const type = attachment.type === AttachmentType.IMPORT ? 'Import'
-                : attachment.type === AttachmentType.DOWNLOAD ? 'Download'
+                : attachment.type === AttachmentType.DOWNLOAD ? 'Queued download'
                 : 'Link';
             const name = attachment.type === AttachmentType.IMPORT
                 ? (attachment.filename || attachment.file?.name || 'Unknown')
@@ -139,7 +131,7 @@ export abstract class BaseBibliographyModal extends Modal {
                 cls: 'bibliography-attachment-alias-input',
                 attr: { placeholder: 'Alias', value: attachment.alias || '' }
             });
-            aliasInput.onchange = () => {
+            aliasInput.oninput = () => {
                 attachment.alias = aliasInput.value.trim() || undefined;
             };
             li.createEl('button', {
@@ -158,7 +150,7 @@ export abstract class BaseBibliographyModal extends Modal {
     protected createAttachmentButtons(container: HTMLElement): void {
         new Setting(container)
             .setName('Attachments')
-            .setDesc('Import a file, link to an existing vault file, or download a URL into the vault')
+            .setDesc('Import or link a file, or queue a URL to download when you save')
             .addButton(button => {
                 button.setButtonText('Import file')
                     .onClick(() => this.addImportAttachment());

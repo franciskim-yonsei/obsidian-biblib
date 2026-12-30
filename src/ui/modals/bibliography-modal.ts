@@ -75,7 +75,7 @@ export class BibliographyModal extends BaseBibliographyModal {
         this.createCitoidLookupSection(contentEl);
         
         
-        this.createAttachmentSection(contentEl);
+        this.createAttachmentButtons(contentEl);
 
         // Add horizontal separator
         contentEl.createEl('hr');
@@ -226,25 +226,6 @@ export class BibliographyModal extends BaseBibliographyModal {
             });
         });
     }
-
-    private createAttachmentSection(contentEl: HTMLElement) {
-        new Setting(contentEl)
-            .setName('Attachments')
-            .setDesc('Import a file, link to an existing vault file, or download a URL into the vault')
-            .addButton(button => {
-                button.setButtonText('Import file').onClick(() => this.addImportAttachment());
-            })
-            .addButton(button => {
-                button.setButtonText('Link file').onClick(() => this.addLinkAttachment());
-            })
-            .addButton(button => {
-                button.setButtonText('Download URL').onClick(() => this.addDownloadAttachment());
-            });
-
-        this.attachmentsDisplayEl = contentEl.createDiv({ cls: 'bibliography-attachments-display' });
-        this.updateAttachmentsDisplay();
-    }
-
 
     private createMainForm(contentEl: HTMLElement) {
         const formContainer = contentEl.createDiv({ cls: 'bibliography-form' });
@@ -429,21 +410,29 @@ export class BibliographyModal extends BaseBibliographyModal {
             });
     }
 
+    protected submitLabel = 'Create note';
+
     private createActionButtons(container: HTMLElement): void {
         const btnContainer = container.createDiv({ cls: 'bibliography-form-buttons' });
 
         new ButtonComponent(btnContainer).setButtonText('Cancel').onClick(() => this.close());
 
         const submitBtn = new ButtonComponent(btnContainer)
-            .setButtonText('Create note')
+            .setButtonText(this.submitLabel)
             .setCta()
             .onClick(async () => {
                 const citation = this.getFormValues();
                 if (!this.validateForm(citation)) return;
 
-                submitBtn.setDisabled(true);
-                submitBtn.setButtonText('Creating...');
-                await this.handleSubmit(citation);
+                submitBtn.setDisabled(true).setButtonText('Saving…');
+                this.contentEl.inert = true;
+                try {
+                    await this.handleSubmit(citation);
+                } finally {
+                    this.contentEl.inert = false;
+                    submitBtn.setDisabled(false).setButtonText(this.submitLabel);
+                    this.updateAttachmentsDisplay();
+                }
             });
     }
 
@@ -694,31 +683,14 @@ export class BibliographyModal extends BaseBibliographyModal {
      * Handle form submission: create the literature note
      */
     protected async handleSubmit(citation: Citation): Promise<void> {
-        try {
-            // Use the new service layer to create the note
-            const result = await this.noteCreationService.createLiteratureNote({
-                citation,
-                contributors: this.contributors, 
-                additionalFields: [], 
-                attachmentData: this.attachmentData.length > 0 ? this.attachmentData : null,
-                relatedNotePaths: this.relatedNotePaths.length > 0 ? this.relatedNotePaths : undefined
-            });
-            
-            if (result.success) {
-                this.close(); // Close modal on success
-            } else {
-                throw result.error || new Error('Unknown error creating note');
-            }
-        } catch (error) {
-            console.error('Error creating literature note:', error);
-            
-            // Re-enable the submit button if it exists
-            const submitButton = this.contentEl.querySelector('.create-button') as HTMLButtonElement | null;
-            if (submitButton) {
-                submitButton.disabled = false;
-                submitButton.textContent = 'Create note';
-            }
-        }
+        const result = await this.noteCreationService.createLiteratureNote({
+            citation,
+            contributors: this.contributors,
+            additionalFields: [],
+            attachmentData: this.attachmentData,
+            relatedNotePaths: this.relatedNotePaths,
+        });
+        if (result.success) this.close();
     }
 
     onClose() {

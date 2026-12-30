@@ -72,6 +72,7 @@ export class CommandRegistry {
                     this.serviceManager.getCitoidService(),
                     this.serviceManager.getCitationService(),
                     this.serviceManager.getNoteCreationService(),
+                    this.serviceManager.getAttachmentManager(),
                     activeFile
                 ).open();
                 return true;

@@ -93,27 +93,9 @@ export class NoteCreationService {
         };
       }
       
-      // Handle attachments if provided
-      const attachmentPaths: string[] = [];
-      const attachmentAliases: string[] = [];
-      if (attachmentData && attachmentData.length > 0) {
-        for (const attachment of attachmentData) {
-          if (attachment.type !== AttachmentType.NONE) {
-            let path = '';
-            if ((attachment.type === AttachmentType.IMPORT && attachment.file) ||
-                (attachment.type === AttachmentType.DOWNLOAD && attachment.url)) {
-              path = await this.attachmentManager.importAttachment(attachment, citation.id) || '';
-            } else if (attachment.type === AttachmentType.LINK && attachment.path) {
-              path = this.attachmentManager.resolveLinkedAttachmentPath(attachment) || '';
-            }
-            
-            if (path) {
-              attachmentPaths.push(path);
-              attachmentAliases.push(attachment.alias || '');
-            }
-          }
-        }
-      }
+      const { paths: attachmentPaths, aliases: attachmentAliases } = await this.attachmentManager.prepareAttachments(
+        attachmentData || [], citation.id
+      );
       
       // Build note content
       const content = await this.noteContentBuilder.buildNoteContent({
@@ -158,7 +140,7 @@ export class NoteCreationService {
       };
     } catch (error) {
       console.error('Error creating literature note:', error);
-      new Notice('Error creating literature note. Check console.');
+      new Notice(`Could not create literature note: ${error instanceof Error ? error.message : String(error)}`);
       return {
         success: false,
         error: error instanceof Error ? error : new Error('Unknown error creating note')

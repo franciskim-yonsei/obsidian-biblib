@@ -2,6 +2,35 @@ import { App, Notice, TFile, normalizePath, requestUrl } from 'obsidian';
 import { BibliographyPluginSettings } from '../types';
 import { AttachmentData, AttachmentType } from '../types/citation';
 import { ParsedReference } from './reference-parser-service';
+import { parseAttachmentUrl } from '../utils/attachment-links';
+
+const DOWNLOAD_TIMEOUT_MS = 30_000;
+const EXTENSION_BY_MIME: Record<string, string> = {
+  'application/pdf': 'pdf',
+  'application/epub+zip': 'epub',
+  'application/zip': 'zip',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'text/csv': 'csv',
+  'text/plain': 'txt',
+};
+
+function extensionFromName(name: string): string | undefined {
+  return /\.([a-z0-9]{1,16})$/i.exec(name)?.[1].toLowerCase();
+}
+
+function filenameFromDisposition(header: string): string {
+  const utf8 = /(?:^|;)\s*filename\*\s*=\s*UTF-8'[^']*'([^;]+)/i.exec(header)?.[1];
+  if (utf8) {
+    try { return decodeURIComponent(utf8.trim()); } catch { /* Try the plain filename. */ }
+  }
+  const plain = /(?:^|;)\s*filename\s*=\s*(?:"([^"]*)"|([^;]*))/i.exec(header);
+  return plain?.[1] ?? plain?.[2]?.trim() ?? '';
+}
+
+function headerValue(headers: Record<string, string>, name: string): string {
+  return Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1] || '';
+}
 
 /**
  * Service responsible for handling all file attachment operations
@@ -177,143 +206,112 @@ export class AttachmentManagerService {
    */
   async importAttachment(attachmentData: AttachmentData, citekey: string): Promise<string | null> {
     try {
-      // Only handle imported files or URL downloads
-      if (attachmentData.type !== AttachmentType.IMPORT && attachmentData.type !== AttachmentType.DOWNLOAD) {
-        return null;
-      }
+      return await this.storeAttachment(attachmentData, citekey);
+    } catch (error) {
+      new Notice(error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  }
 
-      const sourceFile = attachmentData.type === AttachmentType.DOWNLOAD
-        ? await this.downloadAttachmentFile(attachmentData)
-        : attachmentData.file;
-
-      if (!sourceFile) {
-        return null;
-      }
-      
-      // Ensure base attachment directory exists
-      const biblibPath = normalizePath(this.settings.attachmentFolderPath);
-      try {
-        const biblibFolder = this.app.vault.getAbstractFileByPath(biblibPath);
-        if (!biblibFolder) {
-          await this.app.vault.createFolder(biblibPath);
-        }
-      } catch (folderError) {
-        console.error(`Error creating attachment folder ${biblibPath}:`, folderError);
-        new Notice(`Error creating attachment folder: ${biblibPath}`);
-        return null;
-      }
-      
-      // Determine target folder and filename
-      const fileExtension = sourceFile.name.split('.').pop() || 'file';
-      let targetFolderPath = biblibPath;
-      
-      // Create subfolder if enabled in settings
-      if (this.settings.createAttachmentSubfolder) {
-        targetFolderPath = normalizePath(`${biblibPath}/${citekey}`);
-        try {
-          const subFolder = this.app.vault.getAbstractFileByPath(targetFolderPath);
-          if (!subFolder) {
-            await this.app.vault.createFolder(targetFolderPath);
-          }
-        } catch (subFolderError) {
-          console.error(`Error creating attachment subfolder ${targetFolderPath}:`, subFolderError);
-          new Notice(`Error creating attachment subfolder: ${targetFolderPath}`);
-          return null;
-        }
-      }
-      
-      // Sanitize citekey for use in filename
-      const sanitizedId = citekey.replace(/[^a-zA-Z0-9_\-]+/g, '_');
-      
-      // Find all files in the target folder with the same extension
-      const filesInFolder = this.app.vault.getFiles().filter(file => 
-          file.parent && file.parent.path === targetFolderPath &&
-          file.extension === fileExtension && 
-          file.basename.startsWith(sanitizedId)
-      );
-      
-      let attachmentFilename = '';
-      
-      if (filesInFolder.length > 0) {
-        // If there are already files with this citekey and extension, add a number
-        // Check if the base file without number exists
-        const baseFileExists = filesInFolder.some(file => file.basename === sanitizedId);
-        
-        // Find the highest existing number
-        const numberPattern = new RegExp(`${sanitizedId}_(\\d+)$`);
-        let highestNumber = 0;
-        
-        filesInFolder.forEach(file => {
-          const match = file.basename.match(numberPattern);
-          if (match && match[1]) {
-            const num = parseInt(match[1], 10);
-            if (num > highestNumber) {
-              highestNumber = num;
-            }
-          }
-        });
-        
-        // If base file exists without a number and no numbered files exist yet, start with _1
-        if (baseFileExists && highestNumber === 0) {
-          attachmentFilename = `${sanitizedId}_1.${fileExtension}`;
-        } else {
-          // Otherwise use the next number in sequence
-          attachmentFilename = `${sanitizedId}_${highestNumber + 1}.${fileExtension}`;
-        }
+  /** Resolve queued attachments on save. Remember completed imports so a retry does not duplicate them. */
+  async prepareAttachments(attachments: AttachmentData[], citekey: string, preserveExistingLinks = false): Promise<{
+    paths: string[];
+    aliases: string[];
+  }> {
+    const paths: string[] = [];
+    const aliases: string[] = [];
+    for (const attachment of attachments) {
+      if (attachment.type === AttachmentType.NONE) continue;
+      let path: string | null;
+      if (attachment.type === AttachmentType.LINK) {
+        // Existing wikilinks can use Obsidian's short paths or refer to missing files.
+        path = preserveExistingLinks ? attachment.path || null : this.resolveLinkedAttachmentPath(attachment);
+        if (!path) throw new Error(`Attachment not found: ${attachment.path || '(no path)'}`);
       } else {
-        // No existing files with this name, use the basic format
-        attachmentFilename = `${sanitizedId}.${fileExtension}`;
+        path = await this.storeAttachment(attachment, citekey);
+        attachment.type = AttachmentType.LINK;
+        attachment.path = path;
+        attachment.file = undefined;
+        attachment.url = undefined;
       }
-      
-      const attachmentPath = normalizePath(`${targetFolderPath}/${attachmentFilename}`);
-      
-      // Import the file
-      const arrayBuffer = await sourceFile.arrayBuffer();
-      await this.app.vault.createBinary(attachmentPath, arrayBuffer);
-      new Notice(`Attachment imported to ${attachmentPath}`);
-      return attachmentPath;
-    } catch (error) {
-      console.error('Error importing attachment:', error);
-      new Notice('Error importing attachment. Check console.');
-      return null;
+      paths.push(path);
+      aliases.push(attachment.alias || '');
     }
-  }
-  
-  /**
-   * Download a URL attachment into an in-memory File object before importing it.
-   */
-  private async downloadAttachmentFile(attachmentData: AttachmentData): Promise<File | null> {
-    if (!attachmentData.url) {
-      new Notice('No URL provided for download attachment.');
-      return null;
-    }
-
-    try {
-      const response = await requestUrl({ url: attachmentData.url });
-      const filename = attachmentData.filename || this.filenameFromUrl(attachmentData.url, response.headers?.['content-type']);
-      return new File([response.arrayBuffer], filename, { type: response.headers?.['content-type'] || 'application/octet-stream' });
-    } catch (error) {
-      console.error(`Error downloading attachment from ${attachmentData.url}:`, error);
-      new Notice(`Error downloading attachment: ${attachmentData.url}`);
-      return null;
-    }
+    return { paths, aliases };
   }
 
-  private filenameFromUrl(sourceUrl: string, contentType?: string): string {
+  private async storeAttachment(attachment: AttachmentData, citekey: string): Promise<string> {
+    const downloading = attachment.type === AttachmentType.DOWNLOAD;
+    const progress = downloading ? new Notice('Downloading attachment…', 0) : undefined;
     try {
-      const parsed = new URL(sourceUrl);
-      const lastSegment = decodeURIComponent(parsed.pathname.split('/').filter(Boolean).pop() || 'download');
-      if (lastSegment.includes('.')) {
-        return lastSegment;
+      let bytes: ArrayBuffer;
+      let extension: string;
+      if (downloading) {
+        ({ bytes, extension } = await this.downloadAttachment(attachment.url || ''));
+      } else if (attachment.type === AttachmentType.IMPORT && attachment.file) {
+        bytes = await attachment.file.arrayBuffer();
+        extension = extensionFromName(attachment.file.name) || 'bin';
+      } else {
+        throw new Error('No local attachment file was selected.');
       }
 
-      const extension = contentType?.includes('pdf') ? 'pdf'
-        : contentType?.includes('html') ? 'html'
-        : contentType?.includes('epub') ? 'epub'
-        : 'bin';
-      return `${lastSegment || 'download'}.${extension}`;
-    } catch {
-      return 'download.bin';
+      const id = citekey.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'attachment';
+      const base = normalizePath(this.settings.attachmentFolderPath);
+      if (base && base !== '/' && !this.app.vault.getAbstractFileByPath(base)) {
+        await this.app.vault.createFolder(base);
+      }
+      const folderName = citekey.replace(/[\\/:*?"<>|\x00-\x1f]|[. ]+$/g, '_') || id;
+      const folder = this.settings.createAttachmentSubfolder ? normalizePath(`${base}/${folderName}`) : base;
+      if (folder !== base && !this.app.vault.getAbstractFileByPath(folder)) {
+        await this.app.vault.createFolder(folder);
+      }
+
+      let path = normalizePath(`${folder}/${id}.${extension}`);
+      for (let suffix = 1; this.app.vault.getAbstractFileByPath(path); suffix++) {
+        path = normalizePath(`${folder}/${id}_${suffix}.${extension}`);
+      }
+      await this.app.vault.createBinary(path, bytes);
+      new Notice(`Attachment saved to ${path}`);
+      return path;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`${downloading ? 'Download failed' : 'Attachment import failed'}: ${message}`);
+    } finally {
+      progress?.hide();
+    }
+  }
+
+  private async downloadAttachment(source: string): Promise<{ bytes: ArrayBuffer; extension: string }> {
+    const url = parseAttachmentUrl(source);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const response = await Promise.race([
+        requestUrl({ url: url.href, throw: false }).catch(() => {
+          throw new Error('Could not reach the download server. Check the URL and connection.');
+        }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('The server did not finish responding within 30 seconds.')), DOWNLOAD_TIMEOUT_MS);
+        }),
+      ]);
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`The server returned HTTP ${response.status}.`);
+      }
+      if (!response.arrayBuffer.byteLength) throw new Error('The server returned an empty file.');
+
+      const headers = response.headers || {};
+      const mime = headerValue(headers, 'content-type').split(';')[0].trim().toLowerCase();
+      const disposition = extensionFromName(filenameFromDisposition(headerValue(headers, 'content-disposition')));
+      const urlExtension = extensionFromName(url.pathname.split('/').pop() || '');
+      const isHtml = mime === 'text/html' || mime === 'application/xhtml+xml';
+      if (isHtml && !['html', 'htm', 'xhtml'].includes(disposition || urlExtension || '')) {
+        throw new Error('The server returned a web page instead of a file. Use a direct file URL (not a login or article page).');
+      }
+      return {
+        bytes: response.arrayBuffer,
+        extension: disposition || (isHtml ? 'html' : EXTENSION_BY_MIME[mime]) || urlExtension || 'bin',
+      };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
